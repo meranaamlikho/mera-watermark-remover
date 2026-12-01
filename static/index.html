@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mera Watermark Remover</title>
+<style>
+:root{--bg:#0a0a0a;--card:#151515;--line:#2a2a2a;--red:#e11d2e;--fg:#fff;--mut:#9a9a9a;--ok:#2ecc71}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:900px;margin:0 auto;padding:28px 18px 70px}
+h1{font-size:24px;margin:0 0 4px}h1 b{color:var(--red)}
+.sub{color:var(--mut);margin-bottom:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:30px;text-align:center;cursor:pointer;color:var(--mut)}
+.drop.on{border-color:var(--red);color:#fff}
+textarea,select,input[type=text]{width:100%;background:#0d0d0d;color:#fff;border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit}
+textarea{height:52px;margin-top:10px;resize:vertical}
+.row{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:12px}
+label{font-size:13px;color:var(--mut)}
+button{background:var(--red);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;border:1px solid var(--line);color:#fff;font-weight:500}
+button:disabled{opacity:.4;cursor:default}
+.job{display:flex;flex-direction:column;gap:8px}
+.top{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.name{font-weight:600;word-break:break-all}
+.tag{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mut);margin-left:6px;text-transform:uppercase}
+.bar{height:6px;background:#222;border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:var(--red);width:0;transition:width .3s}
+.msg{font-size:13px;color:var(--mut)}.msg.err{color:#ff6b6b}.msg.ok{color:var(--ok)}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+canvas{border:1px solid var(--line);border-radius:8px;cursor:crosshair;max-width:100%}
+.hint{font-size:12px;color:var(--mut)}
+details summary{cursor:pointer;color:var(--mut)}
+a.dl{background:var(--ok);color:#000;text-decoration:none;border-radius:8px;padding:9px 16px;font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Mera <b>Watermark</b> Remover</h1>
+  <div class="sub">Removes the visible Gemini / Veo sparkle watermark from images and videos. Free, offline, nothing leaves this computer.</div>
+
+  <div class="card">
+    <div class="drop" id="drop">Drop images or videos here, or click to choose<br><span class="hint">PNG · JPG · WebP · MP4 · MOV · WebM</span></div>
+    <input type="file" id="file" multiple accept="image/*,video/*" hidden>
+    <textarea id="paths" placeholder="Or paste full file paths here, one per line (best for big videos: nothing is copied)"></textarea>
+    <div class="row">
+      <button id="addPaths" class="ghost">Add pasted paths</button>
+      <label><input type="checkbox" id="auto" checked> Start automatically when the watermark is found</label>
+    </div>
+  </div>
+
+  <div id="jobs"></div>
+
+  <div class="card">
+    <details>
+      <summary>Watermark not found? Teach it a new layout (needs 6+ Gemini images of the same size)</summary>
+      <div class="row">
+        <input type="file" id="learnFiles" multiple accept="image/*">
+        <button id="learnBtn" class="ghost">Teach it</button>
+      </div>
+      <div class="hint" style="margin-top:8px">Use 15-30 different Gemini pictures made in the same version and same picture size. Not mostly white backgrounds. It learns the logo once and uses it automatically after that.</div>
+      <div class="msg" id="learnMsg"></div>
+    </details>
+  </div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const drop=$('#drop'),file=$('#file');
+const regions={};            // jid -> {x,y,w,h} in picture coordinates
+const drawn={};              // jid -> canvas already built
+drop.onclick=()=>file.click();
+['dragover','dragenter'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('on')}));
+['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('on')}));
+drop.addEventListener('drop',ev=>upload(ev.dataTransfer.files));
+file.onchange=()=>upload(file.files);
+
+async function upload(files){
+  if(!files.length)return;
+  const fd=new FormData();for(const f of files)fd.append('files',f);
+  fd.append('auto',$('#auto').checked?'1':'0');
+  const r=await fetch('/api/upload',{method:'POST',body:fd});
+  if(!r.ok){alert((await r.json()).error);return}
+  file.value='';poll();
+}
+$('#addPaths').onclick=async()=>{
+  const r=await fetch('/api/path',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({paths:$('#paths').value,auto:$('#auto').checked})});
+  if(!r.ok){alert((await r.json()).error);return}
+  $('#paths').value='';poll();
+};
+$('#learnBtn').onclick=async()=>{
+  const fs=$('#learnFiles').files;const m=$('#learnMsg');
+  if(fs.length<6){m.className='msg err';m.textContent='Choose at least 6 images.';return}
+  const fd=new FormData();for(const f of fs)fd.append('files',f);
+  m.className='msg';m.textContent='Learning...';
+  const r=await fetch('/api/learn',{method:'POST',body:fd});const j=await r.json();
+  m.className='msg '+(r.ok?'ok':'err');m.textContent=j.message||j.error;
+};
+async function act(id,what,body){await fetch(`/api/jobs/${id}/${what}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});poll()}
+
+function pickerFor(j){
+  if(drawn[j.id])return drawn[j.id];
+  const box=document.createElement('div');
+  const cv=document.createElement('canvas');box.appendChild(cv);
+  const img=new Image();img.src=`/api/crop/${j.id}?t=${Date.now()}`;
+  const S=2;let start=null;
+  img.onload=()=>{cv.width=img.width*S;cv.height=img.height*S;paint()};
+  function paint(){const c=cv.getContext('2d');c.clearRect(0,0,cv.width,cv.height);c.drawImage(img,0,0,cv.width,cv.height);
+    const r=regions[j.id];if(r){c.strokeStyle='#e11d2e';c.lineWidth=2;c.strokeRect((r.x-j.crop[0])*S,(r.y-j.crop[1])*S,r.w*S,r.h*S)}}
+  const pos=e=>{const b=cv.getBoundingClientRect();return[(e.clientX-b.left)*cv.width/b.width/S,(e.clientY-b.top)*cv.height/b.height/S]};
+  cv.onmousedown=e=>{start=pos(e)};
+  cv.onmousemove=e=>{if(!start)return;const p=pos(e);regions[j.id]={x:Math.round(j.crop[0]+Math.min(start[0],p[0])),y:Math.round(j.crop[1]+Math.min(start[1],p[1])),
+    w:Math.round(Math.abs(p[0]-start[0])),h:Math.round(Math.abs(p[1]-start[1]))};paint()};
+  window.addEventListener('mouseup',()=>{start=null});
+  drawn[j.id]=box;return box;
+}
+
+function render(list){
+  const host=$('#jobs');
+  list.forEach(j=>{
+    let el=document.getElementById('j'+j.id);
+    if(!el){el=document.createElement('div');el.id='j'+j.id;el.className='card job';host.appendChild(el)}
+    const picking=el.querySelector('canvas');
+    // keep an open picker alive: only rebuild the text parts
+    if(!el.dataset.built){
+      el.innerHTML=`<div class="top"><div><span class="name"></span><span class="tag"></span></div><div class="acts"></div></div>
+        <div class="bar"><i></i></div><div class="msg"></div><div class="pick"></div>`;el.dataset.built=1}
+    el.querySelector('.name').textContent=j.name;el.querySelector('.tag').textContent=j.kind;
+    el.querySelector('.bar i').style.width=(j.status==='done'?100:(j.progress||0))+'%';
+    const m=el.querySelector('.msg');m.textContent=j.message||'';
+    m.className='msg '+(j.status==='error'?'err':j.status==='done'?'ok':'');
+    if(j.status==='done'&&j.report){m.textContent='Done · '+j.report.method+(j.report.frames?` · ${j.report.frames} frames`:'')}
+    const key=j.status+(regions[j.id]?'r':'');
+    if(el.dataset.key!==key){el.dataset.key=key;
+      const a=el.querySelector('.acts');a.innerHTML='';
+      const add=(t,cls,fn)=>{const b=document.createElement('button');b.textContent=t;if(cls)b.className=cls;b.onclick=fn;a.appendChild(b)};
+      if(j.status==='ready')add('Remove watermark','',()=>act(j.id,'start',{mode:'auto'}));
+      if(j.status==='ready')add('Inpaint instead','ghost',()=>act(j.id,'start',{mode:'inpaint'}));
+      if(j.status==='needs_region'){
+        add('Remove inside my box','',()=>{const r=regions[j.id];if(!r||r.w<4||r.h<4){alert('Draw a box around the watermark first.');return}
+          act(j.id,'start',{mode:'inpaint',region:[r.x,r.y,r.w,r.h]})});
+        add('Try exact again','ghost',()=>act(j.id,'start',{mode:'auto'}));
+      }
+      if(['queued','running','analysing','ready','needs_region'].includes(j.status))add('Cancel','ghost',()=>act(j.id,'cancel'));
+      if(j.status==='done'){const d=document.createElement('a');d.className='dl';d.href='/download/'+j.id;d.textContent='Download';a.appendChild(d)}
+      const pk=el.querySelector('.pick');
+      if(j.status==='needs_region'&&j.crop){pk.innerHTML='';pk.appendChild(pickerFor(j));
+        const h=document.createElement('div');h.className='hint';h.textContent='Bottom-right corner of your file. Drag a box around the watermark (slightly bigger than the logo is fine).';pk.appendChild(h)}
+      else pk.innerHTML='';
+    }
+  });
+}
+async function poll(){
+  const r=await fetch('/api/jobs');const l=await r.json();render(l.reverse());
+}
+setInterval(poll,1000);poll();
+</script>
+</body>
+</html>
