@@ -38,3 +38,7 @@ Local web app + command line. No API, no upload, no account.
 The two reference alpha maps in `assets/` come from MIT-licensed open-source work
 (journey-ad/gemini-watermark-remover, based on AllenK's GeminiWatermarkTool). See `assets/THIRD_PARTY_NOTICES.txt`.
 Tell clients when media is AI-generated, whatever the watermark says.
+
+## License
+MIT. See [LICENSE](LICENSE). The two reference maps in `assets/` are third-party MIT work, see `assets/THIRD_PARTY_NOTICES.txt`.
+Built by **Vigyapan Waale**.
